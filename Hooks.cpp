@@ -737,13 +737,7 @@ BSAnimGroupSequence* __fastcall GetAnimGroupSequenceSingleHook(AnimSequenceSingl
 	}
 
 
-	Actor* actor = nullptr;
-	auto itActor = g_managerToActorMap.find(mgr);
-	if (itActor != g_managerToActorMap.end())
-	{
-		Actor* actor = ResolveActor(mgr);
-	}
-
+	Actor* actor = ResolveActor(mgr);
 	if (!actor || !InterfaceManager::GetSingleton()->IsGameMode()) return base;
 
 	if (g_cafDebug)
