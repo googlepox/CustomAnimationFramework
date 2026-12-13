@@ -5,7 +5,9 @@
 
 #include "obse/GameAPI.h"
 #include "obse/GameObjects.h"
+#include "obse/GameData.h"
 #include "obse/NiNodes.h"
+#include "obse/Script.h"
 #include <obse_common/SafeWrite.h>
 
 static std::unordered_map<std::string, AnimConditionFn> g_conditionRegistry;
@@ -13,6 +15,110 @@ static std::unordered_map<std::string, AnimConditionFn> g_conditionRegistry;
 thread_local Actor* g_currentAnimActor = nullptr;
 thread_local UInt32 g_currentAnimGroup = 0;
 std::unordered_set<UInt8> g_cafAnimGroups;
+
+bool g_inScriptCondition = false;
+DWORD g_mainThreadId = NULL;
+
+static bool g_scriptCondVerbose = true;
+
+OBSEScriptInterface* g_scriptInterface = nullptr;
+
+struct ScriptCondState { Script* script = nullptr; bool resolved = false; };
+static std::unordered_map<std::string, ScriptCondState> g_scriptConds;
+
+struct CachedResult { UInt32 frame = 0; bool value = false; };
+static std::map<std::tuple<UInt32, UInt32, UInt32>, CachedResult> g_scriptResults;
+static const UInt32 kScriptTTLFrames = 20;
+
+static Script* ResolveScript(const char* arg)
+{
+    if (!arg || !*arg) return nullptr;
+
+    auto trim = [](std::string& s) {
+        auto notSpace = [](unsigned char c) { return !std::isspace(c); };
+        s.erase(s.begin(), std::find_if(s.begin(), s.end(), notSpace));
+        s.erase(std::find_if(s.rbegin(), s.rend(), notSpace).base(), s.end());
+        };
+
+    std::string s(arg);
+    size_t bar = s.find('|');
+    if (bar == std::string::npos)
+    {
+        _WARNING("CAF: Script condition '%s' must be Plugin.esp|FormID", arg);
+        return nullptr;
+    }
+
+    std::string plugin = s.substr(0, bar);
+    std::string idStr = s.substr(bar + 1);
+    trim(plugin);
+    trim(idStr);
+    if (plugin.empty() || idStr.empty())
+    {
+        _WARNING("CAF: Script condition '%s' must be Plugin.esp|FormID", arg);
+        return nullptr;
+    }
+
+    char* end = nullptr;
+    unsigned long local = std::strtoul(idStr.c_str(), &end, 16);
+    if (end == idStr.c_str() || *end != '\0')
+    {
+        _WARNING("CAF: Script condition '%s': bad form ID '%s'", arg, idStr.c_str());
+        return nullptr;
+    }
+    local &= 0x00FFFFFF;
+
+    DataHandler* dh = (*g_dataHandler);
+    if (!dh) return nullptr;
+
+    UInt8 modIndex = dh->GetModIndex(plugin.c_str());
+    if (modIndex == 0xFF)
+    {
+        _WARNING("CAF: Script condition '%s': plugin '%s' is not loaded", arg, plugin.c_str());
+        return nullptr;
+    }
+
+    TESForm* form = LookupFormByID(((UInt32)modIndex << 24) | local);
+    if (!form)
+    {
+        _WARNING("CAF: Script condition '%s': form %06lX not found in '%s'", arg, local, plugin.c_str());
+        return nullptr;
+    }
+    if (form->typeID != kFormType_Script)
+    {
+        _WARNING("CAF: Script condition '%s': %08X is not a script", arg, form->refID);
+        return nullptr;
+    }
+
+    return static_cast<Script*>(form);
+}
+
+bool ScriptCondition(Actor* actor, UInt32 group, const char* arg)
+{
+    if (!actor || !arg || !*arg || !g_scriptInterface) return false;
+    if (GetCurrentThreadId() != g_mainThreadId || g_inScriptCondition) return false;
+
+    ScriptCondState& st = g_scriptConds[arg];
+    if (!st.resolved)
+    {
+        st.resolved = true;
+        st.script = ResolveScript(arg);
+        if (!st.script) _WARNING("CAF: Script condition '%s' not found", arg);
+    }
+    if (!st.script) return false;
+
+    CachedResult& c = g_scriptResults[{ actor->refID, st.script->refID, group }];
+    if (c.frame && g_animationFrame - c.frame < kScriptTTLFrames) return c.value;
+
+    OBSEArrayVarInterface::Element result;
+    g_inScriptCondition = true;
+    bool ok = g_scriptInterface->CallFunction(st.script, actor, nullptr, &result, 2,
+        (TESForm*)actor, (double)group);
+    g_inScriptCondition = false;
+
+    c.frame = g_animationFrame;
+    c.value = ok && result.IsValid() && result.Number() != 0.0;
+    return c.value;
+}
 
 static bool Always(Actor*, UInt32, const char* arg)
 {
@@ -527,6 +633,7 @@ void RegisterConditions()
     g_conditionRegistry["HasSpell"] = HasSpell;
     g_conditionRegistry["HasItem"] = HasItem;
     g_conditionRegistry["SkillLevel"] = SkillLevel;
+    g_conditionRegistry["Script"] = ScriptCondition;
 }
 
 AnimConditionFn GetConditionByName(const std::string& name)

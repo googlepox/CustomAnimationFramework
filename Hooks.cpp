@@ -35,7 +35,7 @@ std::unordered_map<NiControllerManager*, std::unordered_map<UInt32, bool>> g_gro
 
 static thread_local int g_loadAnimDepth = 0;
 
-static UInt32 g_animationFrame = 0;
+UInt32 g_animationFrame = 0;
 
 struct CAFKey
 {
@@ -722,11 +722,6 @@ BSAnimGroupSequence* __fastcall GetAnimGroupSequenceSingleHook(AnimSequenceSingl
 	BSAnimGroupSequence* base = (BSAnimGroupSequence*)ThisStdCall(g_originalGetSingle, This, index);
 
 	if (!This || !This->Anim) return base;
-	
-	if (g_cafDebug)
-	{
-		_MESSAGE("GetSingle enter");
-	}
 
 	NiControllerManager* mgr = This->Anim ? This->Anim->controllerMgr : nullptr;
 	if (!mgr) return base;

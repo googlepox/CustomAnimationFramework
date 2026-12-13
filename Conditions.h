@@ -1,13 +1,19 @@
 #pragma once
 #include <unordered_set>
+#include "obse/PluginAPI.h"
 
 class Actor;
 
 using AnimConditionFn = bool (*)(Actor*, UInt32, const char* arg);
 
+extern OBSEScriptInterface* g_scriptInterface;
+
 extern thread_local Actor* g_currentAnimActor;
 extern thread_local UInt32 g_currentAnimGroup;
 extern std::unordered_set<UInt8> g_cafAnimGroups;
+
+extern DWORD g_mainThreadId;
+extern UInt32 g_animationFrame;
 
 static bool Always(Actor*, UInt32, const char* arg);
 static bool PlayerOnly(Actor* actor, UInt32, const char* arg);

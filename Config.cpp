@@ -140,6 +140,10 @@ void LoadCAFInis()
                         entry.exclusion = negate;
                         conditions.push_back(std::move(entry));
                     }
+                    else
+                    {
+                        _MESSAGE("CAF: Unknown Condition %s", token);
+                    }
 
                     if (!comma) break;
                     cond = comma + 1;
